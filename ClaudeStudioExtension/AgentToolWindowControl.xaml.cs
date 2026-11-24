@@ -1588,6 +1588,18 @@ public partial class AgentToolWindowControl : UserControl
                 return;
             }
 
+            if (request.Type == "get-active-file")
+            {
+                await HandleGetActiveFileAsync();
+                return;
+            }
+
+            if (request.Type == "get-open-documents")
+            {
+                await HandleGetOpenDocumentsAsync(_lastWorkingDir ?? currentSolutionDir);
+                return;
+            }
+
             if (request.Type == "get-context-usage")
             {
                 await HandleContextUsageAsync();
@@ -2015,6 +2027,102 @@ public partial class AgentToolWindowControl : UserControl
     }
 
     public Task SendActiveSelectionAsync() => HandleGetSelectionAsync();
+
+    // Attaches the active editor document like "Add file" does, but reads the
+    // editor buffer instead of the disk so unsaved edits are included.
+    private async Task HandleGetActiveFileAsync()
+    {
+        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+        var dte = Package.GetGlobalService(typeof(EnvDTE.DTE)) as EnvDTE.DTE;
+        var doc = dte?.ActiveDocument;
+        var filePath = doc?.FullName;
+        if (doc == null || string.IsNullOrEmpty(filePath))
+        {
+            Browser.CoreWebView2.PostWebMessageAsJson(
+                JsonSerializer.Serialize(new { type = "toast", text = "No file is open in the editor." }));
+            return;
+        }
+
+        var filename = Path.GetFileName(filePath);
+        var isBinary = _binaryExtensions.Contains(Path.GetExtension(filePath));
+        string? content = null;
+        if (!isBinary)
+        {
+            string? text = null;
+            try
+            {
+                if (doc.Object("TextDocument") is EnvDTE.TextDocument td)
+                    text = td.StartPoint.CreateEditPoint().GetText(td.EndPoint);
+            }
+            catch (Exception ex)
+            {
+                OutputLog.Warn($"get-active-file: editor buffer unavailable, reading from disk: {ex.Message}");
+            }
+
+            if (text == null)
+            {
+                try { text = File.ReadAllText(filePath); }
+                catch (Exception ex)
+                {
+                    OutputLog.Warn($"get-active-file: could not read {filePath}: {ex.Message}");
+                    Browser.CoreWebView2.PostWebMessageAsJson(
+                        JsonSerializer.Serialize(new { type = "toast", text = $"Could not read {filename}." }));
+                    return;
+                }
+            }
+            content = $"[{filename}]\n```\n{text}\n```";
+        }
+
+        var json = JsonSerializer.Serialize(new { type = "attach-file", filename, content, isBinary, filePath });
+        Browser.CoreWebView2.PostWebMessageAsJson(json);
+    }
+
+    // Feeds the "@" picker: the active document first, then the other open
+    // documents, as paths relative to the same root the workspace index uses.
+    // Documents outside that root are skipped since "@path" is root-relative.
+    private async Task HandleGetOpenDocumentsAsync(string? root)
+    {
+        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+        var files = new List<string>();
+        string? active = null;
+        try
+        {
+            if (!string.IsNullOrEmpty(root))
+            {
+                var rootFull = Path.GetFullPath(root).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+                var dte = Package.GetGlobalService(typeof(EnvDTE.DTE)) as EnvDTE.DTE;
+
+                void Add(string? full)
+                {
+                    if (string.IsNullOrEmpty(full) || !full!.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) return;
+                    var rel = full.Substring(rootFull.Length).Replace('\\', '/');
+                    if (!files.Contains(rel, StringComparer.OrdinalIgnoreCase)) files.Add(rel);
+                }
+
+                string? activeFull = null;
+                try { activeFull = dte?.ActiveDocument?.FullName; } catch { }
+                Add(activeFull);
+                if (files.Count > 0) active = files[0];
+
+                if (dte?.Documents != null)
+                    foreach (EnvDTE.Document d in dte.Documents)
+                    {
+                        string? full = null;
+                        try { full = d.FullName; } catch { }
+                        Add(full);
+                    }
+            }
+        }
+        catch (Exception ex)
+        {
+            OutputLog.Warn($"open documents enumeration failed: {ex.Message}");
+        }
+
+        Browser.CoreWebView2.PostWebMessageAsJson(
+            JsonSerializer.Serialize(new { type = "open-documents", files, active }));
+    }
 
 #pragma warning disable VSTHRD010
     /// <summary>

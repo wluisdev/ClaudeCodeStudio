@@ -2,6 +2,17 @@
 
 All notable changes to Claude Code Studio are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.9] - 2026-11-24
+
+### Added
+
+- **Add the current file to the chat** ([#28](https://github.com/wluisdev/ClaudeCodeStudio/issues/28)). A new composer button attaches the file open in the editor, the same way "Add file" does but without the file dialog. It reads the editor's text, so unsaved changes are included.
+- **The "@" file picker starts with the files you have open** ([#28](https://github.com/wluisdev/ClaudeCodeStudio/issues/28)). Typing "@" with nothing after it now lists the active file and the other documents open in Visual Studio first, tagged "active" and "open", instead of the solution root. Matching is also more forgiving: after name and path matches, letters in order find a file by abbreviation, so "@atwc" finds `AgentToolWindowControl`.
+
+### Fixed
+
+- **Top bar buttons were cut off in a narrow tool window** ([#27](https://github.com/wluisdev/ClaudeCodeStudio/issues/27)). The "Claude Code Studio" title wrapped over several lines and the rightmost buttons (Commands and Settings) fell out of view. The title now truncates on one line and collapses to the logo when space runs out, and buttons that still don't fit move into a "⋯" menu. History, Commands and Settings always stay visible.
+
 ## [1.1.8] - 2026-11-09
 
 ### Added

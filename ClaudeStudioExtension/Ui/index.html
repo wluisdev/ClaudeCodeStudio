@@ -12,7 +12,7 @@
         <div class="topbar">
             <div class="brand">
                 <span class="logo">✺</span>
-                <span>Claude Code Studio</span>
+                <span class="brand-text">Claude Code Studio</span>
             </div>
 
             <div class="topbar-right">
@@ -58,6 +58,10 @@
                             <div class="history-footer" id="history-footer"></div>
                         </div>
                     </div>
+                </div>
+                <div class="cmd-wrap" id="overflow-wrap" hidden>
+                    <button class="action-btn" id="btn-overflow" title="More" onclick="toggleOverflowMenu()">⋯</button>
+                    <div class="cmd-menu overflow-menu" id="overflow-menu"></div>
                 </div>
                 <div class="cmd-wrap" id="cmd-wrap">
                     <button class="cmd-trigger" title="Commands" onclick="toggleCmdMenu()">⌘</button>
@@ -564,6 +568,7 @@
                     <div class="left-buttons">
                         <button class="composer-btn" id="btn-paste" title="Paste from clipboard">⎘</button>
                         <button class="composer-btn" id="btn-file" title="Add file">＋</button>
+                        <button class="composer-btn" id="btn-active-file" title="Add current file (the file open in the editor, including unsaved changes)">▤</button>
                         <button class="composer-btn" id="btn-selection" title="Insert editor selection">▣</button>
                     </div>
 

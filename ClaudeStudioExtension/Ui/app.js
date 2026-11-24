@@ -730,6 +730,74 @@ document.addEventListener("click", e => {
     if (wrap && !wrap.contains(e.target))
         document.getElementById("cmd-menu").classList.remove("open");
 });
+
+// ── Top bar overflow (#27) ───────────────────────────────────
+// In a narrow tool window the title truncates, then collapses to the logo,
+// then buttons move into the ⋯ menu in this order (least used first).
+// History, ⌘ and ⚙ have dropdowns anchored to their button, so they stay.
+const TOPBAR_OVERFLOW_ORDER = ["btn-trusted", "btn-mcp", "btn-usage", "btn-diff", "btn-layout"];
+const TOPBAR_MENU_ORDER = ["btn-layout", "btn-diff", "btn-usage", "btn-trusted", "btn-mcp"];
+const BRAND_TEXT_MIN_PX = 70;
+
+function fitTopbar() {
+    const topbar = document.querySelector(".topbar");
+    if (!topbar || topbar.clientWidth === 0) return;
+    const brand = topbar.querySelector(".brand");
+    const logo = brand.querySelector(".logo");
+    const right = topbar.querySelector(".topbar-right");
+    const wrap = document.getElementById("overflow-wrap");
+
+    TOPBAR_OVERFLOW_ORDER.forEach(id => { document.getElementById(id).hidden = false; });
+    wrap.hidden = true;
+    brand.classList.remove("icon-only");
+
+    const cs = getComputedStyle(topbar);
+    const inner = topbar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - (parseFloat(cs.columnGap) || 0);
+    const free = () => inner - right.offsetWidth;
+    const logoW = logo.offsetWidth;
+    const brandGap = parseFloat(getComputedStyle(brand).columnGap) || 0;
+
+    if (free() >= logoW + brandGap + BRAND_TEXT_MIN_PX) return;
+    brand.classList.add("icon-only");
+    if (free() >= logoW) return;
+
+    wrap.hidden = false;
+    for (const id of TOPBAR_OVERFLOW_ORDER) {
+        document.getElementById(id).hidden = true;
+        if (free() >= logoW) break;
+    }
+}
+
+function toggleOverflowMenu() {
+    const menu = document.getElementById("overflow-menu");
+    if (!menu.classList.toggle("open")) return;
+    menu.innerHTML = "";
+    for (const id of TOPBAR_MENU_ORDER) {
+        const btn = document.getElementById(id);
+        if (!btn.hidden) continue;
+        const item = document.createElement("div");
+        item.className = "cmd-item overflow-item";
+        const icon = document.createElement("span");
+        icon.className = "overflow-item-icon";
+        icon.innerHTML = btn.innerHTML;
+        const label = document.createElement("span");
+        label.textContent = btn.title;
+        item.append(icon, label);
+        item.addEventListener("click", () => {
+            menu.classList.remove("open");
+            btn.click();
+        });
+        menu.appendChild(item);
+    }
+}
+
+document.addEventListener("click", e => {
+    const wrap = document.getElementById("overflow-wrap");
+    if (wrap && !wrap.contains(e.target))
+        document.getElementById("overflow-menu").classList.remove("open");
+});
+
+new ResizeObserver(() => fitTopbar()).observe(document.querySelector(".topbar"));
 // ────────────────────────────────────────────────────────────
 
 const textarea = document.querySelector("textarea");
@@ -1876,6 +1944,10 @@ document.getElementById("btn-file").addEventListener("click", () => {
     window.chrome.webview.postMessage({ type: "add-file" });
 });
 
+document.getElementById("btn-active-file").addEventListener("click", () => {
+    window.chrome.webview.postMessage({ type: "get-active-file" });
+});
+
 document.getElementById("btn-selection").addEventListener("click", () => {
     window.chrome.webview.postMessage({ type: "get-selection" });
 });
@@ -1929,6 +2001,10 @@ let atEntriesBuiltAt = 0;
 let atEntriesLoading = false;
 const AT_TTL_MS = 30000;
 const AT_MAX_RESULTS = 60;
+// Documents open in VS (root-relative), refreshed each time a new "@" starts;
+// they lead the list so the file you're working on is one keystroke away.
+let atOpenDocs = [];
+let atActiveDoc = null;
 
 // An '@' token is an '@' at the start of the text or after whitespace,
 // followed by non-whitespace up to the caret.
@@ -1949,6 +2025,9 @@ function findAtToken() {
 function updateAtMention() {
     const tok = findAtToken();
     if (!tok) { hideAtAutocomplete(); return; }
+    if (tok.start !== atMentionStart) {
+        try { window.chrome.webview.postMessage({ type: "get-open-documents" }); } catch (e) { }
+    }
     atMentionStart = tok.start;
 
     if (!atEntries) {
@@ -1975,30 +2054,52 @@ function requestWorkspaceFiles() {
 }
 
 // Query may contain "/" (folder drill-down): the part after the last slash
-// matches the entry name, the prefix constrains to that subtree. Name
-// prefix-matches rank above name/path substring matches.
+// matches the entry name, the prefix constrains to that subtree. Tiers: name
+// prefix, name substring, path substring, then name subsequence so
+// abbreviations like "atwc" find "AgentToolWindowControl". Open documents
+// lead their tier; with an empty query they lead the whole list.
 function rankAtEntries(query) {
     const q = (query || "").replace(/\\/g, "/").toLowerCase();
     const ls = q.lastIndexOf("/");
     const prefix = ls >= 0 ? q.slice(0, ls + 1) : "";
     const namePart = ls >= 0 ? q.slice(ls + 1) : q;
 
-    const startsWith = [], contains = [];
+    const tiers = [[], [], [], []];
+    const tierOf = pl => {
+        if (prefix && !pl.startsWith(prefix)) return -1;
+        if (!namePart) return 0;
+        const nm = atNameOf(pl);
+        if (nm.startsWith(namePart)) return 0;
+        if (nm.includes(namePart)) return 1;
+        if (pl.includes(namePart)) return 2;
+        if (namePart.length >= 2 && isSubsequence(namePart, nm)) return 3;
+        return -1;
+    };
+
+    const open = new Set();
+    for (const p of atOpenDocs) {
+        const pl = p.toLowerCase();
+        open.add(pl);
+        const t = tierOf(pl);
+        if (t >= 0) tiers[t].push(p);
+    }
+
     for (const p of atEntries) {
         const pl = p.toLowerCase();
-        if (prefix && !pl.startsWith(prefix)) continue;
-
-        if (!namePart) {
-            startsWith.push(p);
-        } else {
-            const nm = atNameOf(pl);
-            if (nm.startsWith(namePart)) startsWith.push(p);
-            else if (nm.includes(namePart)) contains.push(p);
-            else if (pl.includes(namePart)) contains.push(p);
-        }
-        if (startsWith.length >= AT_MAX_RESULTS) break;
+        if (open.has(pl)) continue;
+        const t = tierOf(pl);
+        if (t < 0) continue;
+        tiers[t].push(p);
+        if (tiers[0].length >= AT_MAX_RESULTS) break;
     }
-    return startsWith.concat(contains).slice(0, AT_MAX_RESULTS);
+    return tiers.flat().slice(0, AT_MAX_RESULTS);
+}
+
+function isSubsequence(needle, hay) {
+    let i = 0;
+    for (let j = 0; j < hay.length && i < needle.length; j++)
+        if (hay[j] === needle[i]) i++;
+    return i === needle.length;
 }
 
 function atNameOf(relPath) {
@@ -2012,11 +2113,13 @@ function renderAtList(items) {
     atIndex = 0;
     atAutocompleteEl.innerHTML = items.map((p, i) => {
         const isDir = p.endsWith("/");
+        const tag = p === atActiveDoc ? "active" : atOpenDocs.includes(p) ? "open" : "";
+        const tagHtml = tag ? ` <span class="at-tag">${tag}</span>` : "";
         // title = full path — long entries ellipsize, the tooltip shows the rest
         // (dliedke v58, issue #103). escapeAttrValue, not escapeAttr: the value
         // is read back via dataset, and the JS-string escaper would corrupt
         // paths containing an apostrophe.
-        return `<div class="cmd-autocomplete-item at-item${i === 0 ? " ac-selected" : ""}" data-path="${escapeAttrValue(p)}" title="${escapeAttrValue(p)}">${isDir ? "📁" : "📄"} ${escapeHtml(p)}</div>`;
+        return `<div class="cmd-autocomplete-item at-item${i === 0 ? " ac-selected" : ""}" data-path="${escapeAttrValue(p)}" title="${escapeAttrValue(p)}">${isDir ? "📁" : "📄"}${tagHtml} ${escapeHtml(p)}</div>`;
     }).join("");
     atAutocompleteEl.querySelectorAll(".at-item").forEach(el =>
         el.addEventListener("mousedown", e => { e.preventDefault(); commitAtSelection(el.dataset.path); })
@@ -2799,6 +2902,13 @@ window.chrome.webview.addEventListener("message", event => {
 
     if (event.data.type === "presence-status") {
         renderPresence(event.data.status || "", event.data.waitingFor || "");
+        return;
+    }
+
+    if (event.data.type === "open-documents") {
+        atOpenDocs = event.data.files || [];
+        atActiveDoc = event.data.active || null;
+        if (atMentionStart >= 0 && atEntries) updateAtMention();
         return;
     }
 
