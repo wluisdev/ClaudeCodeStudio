@@ -33,6 +33,10 @@ public partial class AgentToolWindowControl : UserControl
     private static bool _tempCleanupDone;
     private FileSystemWatcher? _claudeJsonWatcher;
     private bool _lastSignedInStatus;
+    // Last `claude auth status` answer (#25), for logins without oauthAccount.
+    private ClaudeStudioShared.AuthStatus? _cliAuth;
+    private DateTime _cliAuthAt;
+    private string? _knownCliPath;
     private System.Threading.Timer? _claudeJsonDebounceTimer;
     private FileSystemWatcher? _trustedWorkspacesWatcher;
     private System.Threading.Timer? _trustedWorkspacesDebounceTimer;
@@ -337,7 +341,39 @@ public partial class AgentToolWindowControl : UserControl
         {
             // File reads are safe on any thread.
             var info = ReadAccountInfo();
-            var nowSignedIn = IsSignedIn();
+            if (IsSignedIn())
+            {
+                PostAccountInfo(info, nowSignedIn: true);
+                return;
+            }
+
+            // No Claude account: the CLI may still be signed in another way
+            // (#25). Spawning it takes ~200ms, so keep it off the caller's
+            // thread (this also runs on the UI thread at startup).
+            _ = Task.Run(async () =>
+            {
+                var status = await GetCliAuthStatusAsync(allowCached: false);
+                // A Claude login may have finished while the CLI was running
+                // (the watcher already posted it); don't overwrite it with
+                // the stale signed-out snapshot taken before.
+                if (IsSignedIn())
+                    PostAccountInfo(ReadAccountInfo(), nowSignedIn: true);
+                else if (status?.LoggedIn == true)
+                    PostAccountInfo(new { type = "account-info", signedIn = true, authMethod = status.MethodLabel() }, nowSignedIn: true);
+                else
+                    PostAccountInfo(info, nowSignedIn: false);
+            });
+        }
+        catch (Exception ex)
+        {
+            OutputLog.Warn($"account info read failed: {ex.Message}");
+        }
+    }
+
+    private void PostAccountInfo(object info, bool nowSignedIn)
+    {
+        try
+        {
             var prevSignedIn = _lastSignedInStatus;
             _lastSignedInStatus = nowSignedIn;
 
@@ -596,6 +632,80 @@ public partial class AgentToolWindowControl : UserControl
                 || TryGetString(acct, "displayName") != null;
         }
         catch { return false; }
+    }
+
+    // Pre-flight gate (#25). oauthAccount only covers Claude account logins;
+    // API keys, ANTHROPIC_AUTH_TOKEN gateways and cloud providers never write
+    // it, so ask the CLI. Blocks only when the CLI itself says signed out: if
+    // it can't be asked, let the turn through and let a real auth failure
+    // surface mid-turn (AuthErrors) instead of locking the user out.
+    private async Task<bool> IsSignedInForSendAsync()
+    {
+        if (IsSignedIn()) return true;
+        var status = await GetCliAuthStatusAsync(allowCached: true);
+        return status == null || status.LoggedIn;
+    }
+
+    // A cached positive answer is reused for a minute; a negative one is
+    // always re-checked, so fixing the config and sending again never hits a
+    // stale "signed out".
+    private async Task<ClaudeStudioShared.AuthStatus?> GetCliAuthStatusAsync(bool allowCached)
+    {
+        var cached = _cliAuth;
+        if (allowCached && cached != null && cached.LoggedIn && DateTime.UtcNow - _cliAuthAt < TimeSpan.FromMinutes(1))
+            return cached;
+
+        var status = await Task.Run(() => RunCliAuthStatus(_knownCliPath));
+        if (status != null)
+        {
+            _cliAuth = status;
+            _cliAuthAt = DateTime.UtcNow;
+        }
+        return status;
+    }
+
+    // Runs `claude auth status` (JSON by default; prints it on exit 1 too).
+    // Null when the CLI can't be found, times out, or answers in another shape.
+    private static ClaudeStudioShared.AuthStatus? RunCliAuthStatus(string? cliPath)
+    {
+        try
+        {
+            var exe = ClaudeStudioShared.ClaudeExeLocator.FindClaudeExe(cliPath);
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe,
+                Arguments = "auth status",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                RedirectStandardInput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            };
+            using var proc = new Process { StartInfo = psi };
+            var sb = new StringBuilder();
+            proc.OutputDataReceived += (_, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
+            proc.ErrorDataReceived += (_, _) => { };
+            proc.Start();
+            proc.StandardInput.Close();
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+            if (!proc.WaitForExit(5000))
+            {
+                try { proc.Kill(); } catch { }
+                OutputLog.Warn("claude auth status timed out");
+                return null;
+            }
+            proc.WaitForExit();
+            var status = ClaudeStudioShared.AuthStatus.Parse(sb.ToString());
+            if (status == null) OutputLog.Warn("claude auth status: unrecognized output");
+            return status;
+        }
+        catch (Exception ex)
+        {
+            OutputLog.Warn($"claude auth status failed: {ex.Message}");
+            return null;
+        }
     }
 
     private static object ReadAccountInfo()
@@ -1691,10 +1801,10 @@ public partial class AgentToolWindowControl : UserControl
                 ? request.WorkingDirectory
                 : currentSolutionDir;
 
-            // Pre-flight auth check: if ~/.claude.json has no oauthAccount, the
-            // agent will spawn and fail with a generic stream error. Surface an
-            // actionable CTA inline instead of letting that happen.
-            if (!IsSignedIn())
+            // Pre-flight auth check: a signed-out CLI would spawn and fail with a
+            // generic stream error. Surface an actionable CTA inline instead.
+            _knownCliPath = string.IsNullOrWhiteSpace(request.CliPath) ? null : request.CliPath!.Trim();
+            if (!await IsSignedInForSendAsync())
             {
                 var authDispatcher = System.Windows.Application.Current.Dispatcher;
                 authDispatcher.Invoke(() =>
