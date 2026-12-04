@@ -45,28 +45,63 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
     padding: 0 14px;
     border-bottom: 1px solid #333;
     background: #202020;
 }
 
+/* Narrow tool windows (#27): the title truncates, then collapses to the logo,
+   then fitTopbar() moves the least-used buttons into the ⋯ menu. */
 .brand {
     display: flex;
     align-items: center;
     gap: 8px;
     font-size: 16px;
     font-weight: 600;
+    min-width: 0;
+    flex: 1 1 auto;
 }
+
+.brand-text {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.brand.icon-only .brand-text { display: none; }
 
 .logo {
     color: #ff9f43;
     font-size: 22px;
+    flex-shrink: 0;
 }
 
 .topbar-right {
     display: flex;
     align-items: center;
     gap: 6px;
+    flex-shrink: 0;
+}
+
+.actions > .action-btn[hidden],
+#overflow-wrap[hidden] { display: none; }
+
+.overflow-menu .overflow-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: inherit;
+    white-space: nowrap;
+}
+
+.overflow-item-icon {
+    width: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
 }
 
 .actions {
@@ -1848,6 +1883,14 @@ body.splitter-dragging * {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.at-tag {
+    font-size: 0.8em;
+    padding: 0 5px;
+    border-radius: 3px;
+    border: 1px solid var(--accent);
+    color: var(--accent);
 }
 
 .at-loading {
