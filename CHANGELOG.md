@@ -12,6 +12,8 @@ All notable changes to Claude Code Studio are documented here. Format loosely fo
 ### Fixed
 
 - **Top bar buttons were cut off in a narrow tool window** ([#27](https://github.com/wluisdev/ClaudeCodeStudio/issues/27)). The "Claude Code Studio" title wrapped over several lines and the rightmost buttons (Commands and Settings) fell out of view. The title now truncates on one line and collapses to the logo when space runs out, and buttons that still don't fit move into a "⋯" menu. History, Commands and Settings always stay visible.
+- **Opus Plan showed a false "Fell back to Sonnet 5" divider.** Opus Plan runs Opus while planning and Sonnet otherwise, so the model that answered never matched the picked one and every reply was flagged as a fallback. Either family now counts as Opus Plan working as intended, and a real fallback to another model still shows the divider.
+- **History and resume showed Sonnet 5 for an Opus Plan session.** The session file only records the model each reply actually ran on, so the Opus Plan pick was lost and resuming switched the picker to Sonnet 5. The model you picked is now remembered per session, and History and resume prefer it, falling back to the session file for older sessions.
 
 ## [1.1.8] - 2026-11-09
 

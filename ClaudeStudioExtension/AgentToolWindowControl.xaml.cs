@@ -1897,6 +1897,13 @@ public partial class AgentToolWindowControl : UserControl
                             taskDescription = sc.TaskDescription
                         }))));
 
+            // Remember the picked model for this session before stream-done, so
+            // a History opened right after already sees it. An alias like
+            // opusplan never reaches the JSONL (SessionModelsStore).
+            var pickedSessionId = _agentClient.CurrentSessionId;
+            if (!string.IsNullOrEmpty(pickedSessionId) && !string.IsNullOrEmpty(request.Model))
+                SessionModelsStore.Set(pickedSessionId!, request.Model!);
+
             VsStatusBar.Clear();
 
             dispatcher.Invoke(() =>
@@ -3229,7 +3236,7 @@ public partial class AgentToolWindowControl : UserControl
                         ? entry.nativeCustom : null)
                     ?? SessionTitlesStore.GetGenerated(entry.sessionId)
                     ?? (entry.nativeAi.Length > 0 ? entry.nativeAi : null);
-                sessions.Add(new { id = entry.sessionId, preview, title, date = entry.date, tokens = entry.tokenCount, messages = entry.messageCount, isBranch, model = entry.lastModel });
+                sessions.Add(new { id = entry.sessionId, preview, title, date = entry.date, tokens = entry.tokenCount, messages = entry.messageCount, isBranch, model = SessionModelsStore.Get(entry.sessionId) ?? entry.lastModel });
             }
         }
 
@@ -3412,7 +3419,9 @@ public partial class AgentToolWindowControl : UserControl
             type = "branched",
             sessionId,
             messages = msgs,
-            model = lastModel,
+            // The picked model wins over the last one the JSONL recorded: an
+            // alias like opusplan only ever shows up there as Opus or Sonnet.
+            model = SessionModelsStore.Get(sessionId!) ?? lastModel,
             lastTurnAt,
             contextTokens = lastContextTokens,
             cacheTtlMin

@@ -1461,21 +1461,30 @@ function appendResumeDivider(text) {
 // so this only reacts to it — it never decides on its own.
 let _lastReportedActiveModel = null;
 
+// Opus Plan is a CLI alias, not a model: it runs Opus in plan mode and Sonnet
+// otherwise, so the reported model never equals "opusplan". Either family is
+// the pick working as intended, not a fallback.
+function isExpectedModel(actualId, requestedId) {
+    if (actualId === requestedId) return true;
+    if (requestedId === "opusplan") return /^claude-(opus|sonnet)-/.test(actualId);
+    return false;
+}
+
 function noteModelFallback(actualModelId) {
     if (!actualModelId || actualModelId === _lastReportedActiveModel) return;
     const requestedId = modelSelect.value;
-    const wasFallback = _lastReportedActiveModel && _lastReportedActiveModel !== requestedId;
+    const wasFallback = !!_lastReportedActiveModel && !isExpectedModel(_lastReportedActiveModel, requestedId);
     _lastReportedActiveModel = actualModelId;
+    const expected = isExpectedModel(actualModelId, requestedId);
     // Only the recovery case is worth a divider when we land back on the
     // primary — landing there for the first time (never having deviated) is
     // just the ordinary case and would be noise.
-    if (actualModelId === requestedId && !wasFallback) return;
+    if (expected && !wasFallback) return;
 
-    const opt = [...modelSelect.options].find(o => o.value === actualModelId);
-    const label = opt ? opt.text : actualModelId;
-    insertOrUpdateModelDivider(actualModelId === requestedId
-        ? `🔀 Back to ${label}`
-        : `🔀 Fell back to ${label} (primary unavailable)`);
+    const labelOf = id => [...modelSelect.options].find(o => o.value === id)?.text || id;
+    insertOrUpdateModelDivider(expected
+        ? `🔀 Back to ${labelOf(requestedId)}`
+        : `🔀 Fell back to ${labelOf(actualModelId)} (primary unavailable)`);
 }
 
 // ── Model picker (titlebar) ──────────────────────────────────
