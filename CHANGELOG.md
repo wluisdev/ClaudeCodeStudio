@@ -2,6 +2,12 @@
 
 All notable changes to Claude Code Studio are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.10] - 2026-12-03
+
+### Fixed
+
+- **Signing in without a Claude account was rejected as "Not signed in"** ([#25](https://github.com/wluisdev/ClaudeCodeStudio/issues/25)). The sign-in check only recognized a Claude account login, so an API key, an `ANTHROPIC_AUTH_TOKEN` gateway with a custom `ANTHROPIC_BASE_URL`, or a cloud provider blocked every message even though the CLI worked. When there is no Claude account, the extension now asks the CLI (`claude auth status`) and lets messages through when it reports a login. The title bar shows the sign-in method (for example "API key" or "Auth token") instead of "Not signed in". If the CLI can't be asked, messages are no longer blocked; a real authentication error still shows the sign-in card.
+
 ## [1.1.9] - 2026-11-24
 
 ### Added

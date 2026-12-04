@@ -1257,7 +1257,13 @@ function renderAccountInfo() {
     let name = "";
     let tooltip = "";
 
-    if (source === "account") {
+    // Signed in without a Claude account (#25: API key, auth token gateway,
+    // cloud provider): there is no name to cascade through, show the method.
+    const authMethod = _accountInfo.authMethod || "";
+    if (authMethod && !accountName && !org && !email) {
+        name = (source === "custom" && customName) ? customName : authMethod;
+        tooltip = `Signed in with ${authMethod} (no Claude account)`;
+    } else if (source === "account") {
         name = accountName || "—";
         tooltip = accountName ? (email ? `${accountName} (${email})` : accountName) : "Account name unavailable";
     } else if (source === "organization") {
