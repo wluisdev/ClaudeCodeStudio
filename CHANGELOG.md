@@ -2,6 +2,12 @@
 
 All notable changes to Claude Code Studio are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.11] - 2026-12-04
+
+### Added
+
+- **Auto permission mode** ([#31](https://github.com/wluisdev/ClaudeCodeStudio/issues/31)). The permission selector has a new "auto" option that starts Claude Code in its auto mode: a safety check approves low-risk actions on its own, blocks risky ones, and hands the ones it can't decide to you. Those open the usual permission modal with the reason auto mode gave, and "Allow for session" works there too. An action the safety check blocked is tagged "Blocked by auto mode" in the chat instead of looking like a failed command. If auto mode isn't available for your account, model or organization, the chat says so and Claude Code asks for approval as usual.
+
 ## [1.1.10] - 2026-12-03
 
 ### Fixed

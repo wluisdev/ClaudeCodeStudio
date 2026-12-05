@@ -1630,7 +1630,7 @@ autoSaveSlider.addEventListener("input", () => {
 // slider), so the popup is a list of clickable items. The send code reads
 // `permissionSelect.value` — keep a shim so the existing call site doesn't
 // have to change.
-const PERMISSION_ICONS = { ask: "🔒", plan: "📋", dontAsk: "🔕", yolo: "⚡" };
+const PERMISSION_ICONS = { ask: "🔒", plan: "📋", dontAsk: "🔕", auto: "🛡️", yolo: "⚡" };
 let _permissionValue = "ask";
 const permissionSelect = {
     get value() { return _permissionValue; },
@@ -2859,7 +2859,7 @@ window.chrome.webview.addEventListener("message", event => {
     }
 
     if (event.data.type === "permission_request") {
-        queuePermissionRequest(event.data.tool || "", event.data.input || "", event.data.id || "", event.data.cwd || "");
+        queuePermissionRequest(event.data.tool || "", event.data.input || "", event.data.id || "", event.data.cwd || "", event.data.reason || "");
         return;
     }
 
@@ -2992,9 +2992,9 @@ let pendingPermissionToolName = null;
 // time, the rest wait; each answered/dismissed request pops the next.
 let permissionQueue = [];
 
-function queuePermissionRequest(tool, input, id, cwd) {
+function queuePermissionRequest(tool, input, id, cwd, reason) {
     if (pendingPermissionToolId) {
-        permissionQueue.push({ tool, input, id, cwd });
+        permissionQueue.push({ tool, input, id, cwd, reason });
         // Mark the chip as pending right away so the wait is visible.
         if (id) {
             const chip = messages.querySelector(`.tool-chip[data-tool-id="${CSS.escape(id)}"]`);
@@ -3002,10 +3002,10 @@ function queuePermissionRequest(tool, input, id, cwd) {
         }
         return;
     }
-    openPermissionModal(tool, input, id, cwd);
+    openPermissionModal(tool, input, id, cwd, reason);
 }
 
-function openPermissionModal(tool, input, id, cwd) {
+function openPermissionModal(tool, input, id, cwd, reason) {
     pendingPermissionToolId = id;
     pendingPermissionToolName = tool;
     setCaptionAttention("pending");
@@ -3025,6 +3025,12 @@ function openPermissionModal(tool, input, id, cwd) {
         cwdPath.textContent = "";
         cwdRow.hidden = true;
     }
+
+    // #31: auto mode escalations say why the safety check left it to the user.
+    const reasonRow = document.getElementById("perm-modal-reason");
+    const reasonText = document.getElementById("perm-modal-reason-text");
+    reasonText.textContent = reason ? "Auto mode asks you: " + reason : "";
+    reasonRow.hidden = !reason;
 
     const inputContainer = document.getElementById("perm-modal-input");
     let formatted = input;
@@ -3135,7 +3141,7 @@ function closePermissionModal() {
     if (next) {
         // Another request is already queued — still blocked, so re-pause
         // immediately instead of letting the timer tick between modals.
-        openPermissionModal(next.tool, next.input, next.id, next.cwd);
+        openPermissionModal(next.tool, next.input, next.id, next.cwd, next.reason);
     } else {
         resumeLiveTimer();
     }
@@ -4583,9 +4589,18 @@ function appendToolEvent(kind, name, inputJson, text, id) {
         if (!chip) return;
         if (kind === "tool_error") chip.classList.add("tool-error");
 
+        // #31: in auto mode, a call the safety check refused comes back as an
+        // error result whose text names auto mode (wording read from the CLI
+        // binary, not seen live). Tag it so a block isn't mistaken for a
+        // failed command.
+        const autoBlocked = kind === "tool_error" && _permissionValue === "auto"
+            && /auto[ -]mode/i.test(text || "");
+        if (autoBlocked) chip.classList.add("tool-automode-blocked");
+
         if (text && text.trim()) {
             const firstLine = text.split(/\r?\n/)[0];
-            const summaryText = "↳ " + (firstLine.length > 160 ? firstLine.slice(0, 160) + "…" : firstLine);
+            const shown = firstLine.length > 160 ? firstLine.slice(0, 160) + "…" : firstLine;
+            const summaryText = (autoBlocked ? "🛡️ Blocked by auto mode: " : "↳ ") + shown;
             let summary = chip.querySelector(".tool-summary");
             if (!summary) {
                 summary = document.createElement("div");

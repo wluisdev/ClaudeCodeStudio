@@ -101,7 +101,10 @@ var stdinReader = Task.Run(async () =>
             if (request.PermissionResponse != null)
             {
                 var pr = request.PermissionResponse;
-                if (!string.IsNullOrEmpty(pr.AllowSession))
+                // #31: an auto mode escalation keeps its "Allow for session" on
+                // the claude session (respawned on any mode change); the pipe's
+                // list lives as long as this process and would carry it into ask.
+                if (!string.IsNullOrEmpty(pr.AllowSession) && session?.HasPendingControlPermission(pr.ToolUseId) != true)
                     pipeServer?.AllowForSession(pr.AllowSession);
 
                 // Hook-pipe prompts first; control-channel gates (ExitPlanMode
@@ -436,6 +439,11 @@ sealed class ClaudeSession : IAsyncDisposable
     // keyed by tool_use_id. Answered via the same PermissionResponse the hook
     // modal uses — the stdin reader tries the pipe first, then this registry.
     private readonly ConcurrentDictionary<string, PendingAsk> _pendingControlPerms = new();
+
+    // #31: tools the user chose "Allow for session" on in auto mode. There is
+    // no hook pipe in auto, so its allowlist never sees these; a later
+    // escalation of the same tool is answered here without the modal.
+    private readonly ConcurrentDictionary<string, byte> _autoSessionAllow = new(StringComparer.Ordinal);
     private StreamReader? _stdout;
     private readonly StringBuilder _stderrBuffer = new();
     private Task? _stderrPump;
@@ -514,8 +522,15 @@ sealed class ClaudeSession : IAsyncDisposable
     // its own profile means switching to/from it always respawns too, same as
     // yolo (no attempt to live-switch into/out of a mode with a different
     // spawn shape — set_permission_mode is only PoC-confirmed for plan<->ask).
-    private static string PermissionProfile(string? mode) =>
-        mode == "yolo" ? "yolo" : mode == "dontAsk" ? "dontAsk" : "hooked";
+    // #31: auto is CLI-native as well (the classifier decides, no hook), so it
+    // gets its own profile the same way.
+    private static string PermissionProfile(string? mode) => mode switch
+    {
+        "yolo" => "yolo",
+        "dontAsk" => "dontAsk",
+        "auto" => "auto",
+        _ => "hooked",
+    };
 
     // #19: what claude's own init.permissionMode should read back as, given
     // how each UI mode actually spawns (mirrors the branches ~line 622+).
@@ -525,6 +540,7 @@ sealed class ClaudeSession : IAsyncDisposable
     {
         "yolo" => "bypassPermissions",
         "dontAsk" => "dontAsk",
+        "auto" => "auto",
         "plan" => "plan",
         _ => _pipeName != null ? "bypassPermissions" : "default", // "ask"
     };
@@ -663,6 +679,27 @@ The user's IDE selection (if any) is included in the conversation context and ma
             }
             psi.ArgumentList.Add("--add-dir");
             psi.ArgumentList.Add(dontAskTempDir);
+        }
+        else if (_permissionMode == "auto")
+        {
+            // #31: probed 2026-12-04 on 2.1.327 — init reads back "auto" and
+            // the CLI's classifier is the gatekeeper: low-risk calls just run,
+            // blocked ones come back as an error tool_result, and the ones it
+            // hands to a person arrive as can_use_tool over the stdio prompt
+            // tool (routed to the modal by StreamEventParser). No hooks and no
+            // bypass: either would take the decision away from the classifier.
+            // An account without auto mode gets "default" back from the CLI,
+            // which the #19 init check reports as a mismatch.
+            psi.ArgumentList.Add("--permission-mode");
+            psi.ArgumentList.Add("auto");
+
+            var autoTempDir = Path.Combine(Path.GetTempPath(), "ClaudeStudio");
+            if (!Directory.Exists(autoTempDir))
+            {
+                try { Directory.CreateDirectory(autoTempDir); } catch { }
+            }
+            psi.ArgumentList.Add("--add-dir");
+            psi.ArgumentList.Add(autoTempDir);
         }
         else // "ask" / "plan" — one spawn profile, live-switchable via set_permission_mode
         {
@@ -904,7 +941,7 @@ The user's IDE selection (if any) is included in the conversation context and ma
         // and is processed by the same loop as everything else.
     }
 
-    internal readonly record struct PendingAsk(string RequestId, string InputJson);
+    internal readonly record struct PendingAsk(string RequestId, string InputJson, string ToolName = "");
 
     // Answers a pending AskUserQuestion control_request (or denies it if the user
     // dismissed the card). Called from the stdin reader task while SendMessageAsync's
@@ -932,11 +969,27 @@ The user's IDE selection (if any) is included in the conversation context and ma
         await WriteControlResponseAsync(pending.RequestId, inner);
     }
 
-    // Answers a pending control-channel permission gate (ExitPlanMode). Returns
-    // false when the tool_use_id isn't ours — the caller falls back to an error.
+    public bool HasPendingControlPermission(string toolUseId) => _pendingControlPerms.ContainsKey(toolUseId);
+
+    // Answers a pending control-channel permission gate (ExitPlanMode, or an
+    // auto mode escalation, #31). Returns false when the tool_use_id isn't
+    // ours — the caller falls back to an error.
     public async Task<bool> TryRespondControlPermissionAsync(PermissionResponse pr)
     {
         if (!_pendingControlPerms.TryRemove(pr.ToolUseId, out var pending)) return false;
+        if (pending.ToolName != "ExitPlanMode")
+        {
+            if (pr.Allow)
+            {
+                if (!string.IsNullOrEmpty(pr.AllowSession))
+                    _autoSessionAllow[pr.AllowSession!] = 0;
+                await WriteControlAllowAsync(pending.RequestId, pending.InputJson);
+            }
+            else
+                await WriteControlResponseAsync(pending.RequestId,
+                    new { behavior = "deny", message = string.IsNullOrEmpty(pr.Reason) ? "The user denied this action." : pr.Reason });
+            return true;
+        }
         if (pr.Allow)
         {
             await WriteControlAllowAsync(pending.RequestId, pending.InputJson);
@@ -1057,8 +1110,14 @@ The user's IDE selection (if any) is included in the conversation context and ma
             thinkingActive = state.ThinkingActive;
             lastSyntheticText = state.LastSyntheticText;
 
+            // #31: an auto mode escalation of a tool already allowed for this
+            // session is answered right away; its modal chunk is dropped.
+            var sessionAllowed = result.PendingControlPerm is { } sa
+                && sa.ToolName != "ExitPlanMode" && _autoSessionAllow.ContainsKey(sa.ToolName);
+
             foreach (var chunk in result.Chunks)
             {
+                if (sessionAllowed && chunk.Type == "permission_request") continue;
                 if (firstChunk && chunk.Type == "chunk")
                 {
                     firstChunkMs = sw.ElapsedMilliseconds;
@@ -1072,7 +1131,16 @@ The user's IDE selection (if any) is included in the conversation context and ma
             if (result.PendingAsk is { } ask)
                 _pendingAsks[ask.ToolUseId] = new PendingAsk(ask.RequestId, ask.InputJson);
             if (result.PendingControlPerm is { } perm)
-                _pendingControlPerms[perm.ToolUseId] = new PendingAsk(perm.RequestId, perm.InputJson);
+            {
+                if (sessionAllowed)
+                {
+                    EmitTiming($"auto mode: '{perm.ToolName}' allowed for this session, answering without a prompt", sw.ElapsedMilliseconds);
+                    try { await WriteControlAllowAsync(perm.RequestId, perm.InputJson); }
+                    catch (Exception ex) { EmitError($"control session-allow write failed: {ex.Message}"); }
+                }
+                else
+                    _pendingControlPerms[perm.ToolUseId] = new PendingAsk(perm.RequestId, perm.InputJson, perm.ToolName);
+            }
             if (result.ControlAllowRequest is { } allow)
             {
                 try { await WriteControlAllowAsync(allow.RequestId, allow.InputJson); }

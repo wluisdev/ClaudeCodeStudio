@@ -505,6 +505,89 @@ public class StreamEventParserTests
         Assert.Equal("req1", result.ControlAllowRequest!.Value.RequestId);
     }
 
+    // ---- #31: auto mode ----
+
+    [Fact]
+    public void ControlRequest_generic_tool_in_auto_mode_goes_to_the_modal_not_auto_allow()
+    {
+        var result = Process(
+            """{"type":"control_request","request_id":"req1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"tu1","input":{"command":"rm -rf x"},"decision_reason":"Irreversible local destruction","decision_reason_type":"classifier"}}""",
+            workingDirectory: @"C:\repo", requestedPermissionMode: "auto");
+
+        Assert.Null(result.ControlAllowRequest);
+        Assert.NotNull(result.PendingControlPerm);
+        Assert.Equal("tu1", result.PendingControlPerm!.Value.ToolUseId);
+        Assert.Equal("req1", result.PendingControlPerm!.Value.RequestId);
+        Assert.Equal("Bash", result.PendingControlPerm!.Value.ToolName);
+
+        var chunk = Assert.Single(result.Chunks);
+        Assert.Equal("permission_request", chunk.Type);
+        Assert.Equal("Bash", chunk.Tool);
+        Assert.Equal("tu1", chunk.ToolId);
+        Assert.Equal(@"C:\repo", chunk.Cwd);
+        Assert.Equal("Irreversible local destruction", chunk.Text);
+        Assert.Contains("rm -rf x", chunk.ToolInput);
+    }
+
+    [Fact]
+    public void ControlRequest_in_auto_mode_falls_back_to_description_then_empty_reason()
+    {
+        var withDesc = Process(
+            """{"type":"control_request","request_id":"req1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"tu1","input":{},"description":"Allow network connection to x?"}}""",
+            requestedPermissionMode: "auto");
+        Assert.Equal("Allow network connection to x?", Assert.Single(withDesc.Chunks).Text);
+
+        var bare = Process(
+            """{"type":"control_request","request_id":"req1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"tu1","input":{}}}""",
+            requestedPermissionMode: "auto");
+        Assert.Equal("", Assert.Single(bare.Chunks).Text);
+    }
+
+    [Fact]
+    public void ControlRequest_in_auto_mode_without_tool_use_id_uses_request_id()
+    {
+        var result = Process(
+            """{"type":"control_request","request_id":"req9","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}""",
+            requestedPermissionMode: "auto");
+
+        Assert.Equal("req9", result.PendingControlPerm!.Value.ToolUseId);
+        Assert.Equal("req9", Assert.Single(result.Chunks).ToolId);
+    }
+
+    [Fact]
+    public void ControlRequest_AskUserQuestion_in_auto_mode_still_registers_pending_ask()
+    {
+        var result = Process(
+            """{"type":"control_request","request_id":"req1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","tool_use_id":"tu1","input":{}}}""",
+            requestedPermissionMode: "auto");
+
+        Assert.NotNull(result.PendingAsk);
+        Assert.Null(result.PendingControlPerm);
+        Assert.Null(result.ControlAllowRequest);
+    }
+
+    [Fact]
+    public void System_init_auto_requested_but_cli_reports_default_emits_auto_unavailable_warn()
+    {
+        var result = Process(
+            """{"type":"system","subtype":"init","permissionMode":"default"}""",
+            expectedCliPermissionMode: "auto", requestedPermissionMode: "auto");
+
+        var warn = Assert.Single(result.Chunks, c => c.Type == "warn");
+        Assert.Contains("auto mode is not available", warn.Text);
+        Assert.Contains("\"default\"", warn.Text);
+    }
+
+    [Fact]
+    public void System_init_auto_match_emits_no_warn()
+    {
+        var result = Process(
+            """{"type":"system","subtype":"init","permissionMode":"auto"}""",
+            expectedCliPermissionMode: "auto", requestedPermissionMode: "auto");
+
+        Assert.DoesNotContain(result.Chunks, c => c.Type == "warn");
+    }
+
     [Fact]
     public void ControlRequest_non_can_use_tool_subtype_emits_nothing()
     {

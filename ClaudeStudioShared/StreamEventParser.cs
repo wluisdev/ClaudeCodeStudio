@@ -27,7 +27,9 @@ public sealed class StreamEventResult
     public List<ChatChunk> Chunks { get; } = new();
     public StreamEventOutcome Outcome { get; set; } = StreamEventOutcome.Continue;
     public (string ToolUseId, string RequestId, string InputJson)? PendingAsk { get; set; }
-    public (string ToolUseId, string RequestId, string InputJson)? PendingControlPerm { get; set; }
+    // ToolName lets the caller apply a per-session allow (auto mode) before
+    // the modal is shown.
+    public (string ToolUseId, string RequestId, string InputJson, string ToolName)? PendingControlPerm { get; set; }
     public (string RequestId, string InputJson)? ControlAllowRequest { get; set; }
     public (int Input, int Output, int CacheCreate, int CacheRead)? FinalTokens { get; set; }
 }
@@ -62,7 +64,7 @@ public static class StreamEventParser
         else if (type == "user")
             ProcessUser(evt, result);
         else if (type == "control_request")
-            ProcessControlRequest(evt, workingDirectory, result);
+            ProcessControlRequest(evt, workingDirectory, requestedPermissionMode, result);
         else if (type == "rate_limit_event")
             ProcessRateLimitEvent(evt, result);
         else if (type == "result")
@@ -120,7 +122,19 @@ public static class StreamEventParser
         if (evt.TryGetProperty("permissionMode", out var pmEl) && pmEl.ValueKind == JsonValueKind.String)
         {
             var actualPm = pmEl.GetString();
-            if (!string.IsNullOrEmpty(actualPm) && actualPm != expectedCliPermissionMode)
+            if (requestedPermissionMode == "auto" && !string.IsNullOrEmpty(actualPm) && actualPm != "auto")
+            {
+                // #31: the CLI turns auto down on its own (plan, model or org
+                // policy) and starts in another mode. Its prompts still reach
+                // the modal (ProcessControlRequest routes every can_use_tool
+                // to it while auto is requested), so nothing runs unasked.
+                result.Chunks.Add(new ChatChunk
+                {
+                    Type = "warn",
+                    Text = $"auto mode is not available here (account, model or organization policy): claude started in \"{actualPm}\" instead, so actions that need approval will ask you"
+                });
+            }
+            else if (!string.IsNullOrEmpty(actualPm) && actualPm != expectedCliPermissionMode)
             {
                 result.Chunks.Add(new ChatChunk
                 {
@@ -402,7 +416,7 @@ public static class StreamEventParser
         }
     }
 
-    private static void ProcessControlRequest(JsonElement evt, string? workingDirectory, StreamEventResult result)
+    private static void ProcessControlRequest(JsonElement evt, string? workingDirectory, string requestedPermissionMode, StreamEventResult result)
     {
         // Bidirectional control channel (--permission-prompt-tool stdio).
         // claude blocks waiting for our control_response, so every one MUST be
@@ -428,7 +442,7 @@ public static class StreamEventParser
         {
             // Plan approval gate — surfaced as a permission modal rather than
             // auto-allowed.
-            result.PendingControlPerm = (toolUseId, reqId, inputRaw);
+            result.PendingControlPerm = (toolUseId, reqId, inputRaw, toolName);
             result.Chunks.Add(new ChatChunk
             {
                 Type = "permission_request",
@@ -436,6 +450,26 @@ public static class StreamEventParser
                 ToolInput = inputRaw,
                 ToolId = toolUseId,
                 Cwd = workingDirectory
+            });
+        }
+        else if (requestedPermissionMode == "auto")
+        {
+            // #31: in auto mode there is no PreToolUse hook. A can_use_tool here
+            // is the CLI handing the call to a person: the auto mode classifier
+            // escalated it (safety check, an "ask" rule, the limit of blocked
+            // actions in a row). Auto-allowing it like below would quietly turn
+            // auto into bypass, so it goes to the permission modal, with the
+            // CLI's reason when it gives one.
+            var id = toolUseId ?? reqId;
+            result.PendingControlPerm = (id, reqId, inputRaw, toolName ?? "");
+            result.Chunks.Add(new ChatChunk
+            {
+                Type = "permission_request",
+                Tool = toolName ?? "",
+                ToolInput = inputRaw,
+                ToolId = id,
+                Cwd = workingDirectory,
+                Text = ReadDecisionReason(reqObj)
             });
         }
         else
@@ -447,6 +481,23 @@ public static class StreamEventParser
             result.Chunks.Add(new ChatChunk { Type = "timing", Text = $"auto-allowing control_request for tool '{toolName}'" });
             result.ControlAllowRequest = (reqId, inputRaw);
         }
+    }
+
+    // can_use_tool carries why it was not decided without a person: the
+    // free-text decision_reason, else the request's own description. Read
+    // from the CLI 2.1.327 binary (not seen live: no escalation could be
+    // provoked with a cooperative model), so both are optional.
+    private static string ReadDecisionReason(JsonElement reqObj)
+    {
+        foreach (var key in new[] { "decision_reason", "description" })
+        {
+            if (reqObj.TryGetProperty(key, out var el) && el.ValueKind == JsonValueKind.String)
+            {
+                var s = el.GetString();
+                if (!string.IsNullOrWhiteSpace(s)) return s!.Trim();
+            }
+        }
+        return "";
     }
 
     private static void ProcessRateLimitEvent(JsonElement evt, StreamEventResult result)
