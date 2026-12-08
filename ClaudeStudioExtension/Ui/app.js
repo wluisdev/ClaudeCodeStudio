@@ -1647,6 +1647,8 @@ function togglePermissionPopup() {
 
 function setPermission(value) {
     _permissionValue = value;
+    // #31 feedback: the mode used last comes back when VS reopens.
+    localStorage.setItem("permissionMode", value);
     updatePermissionButton();
     updatePermissionItems();
     permissionPopup.hidden = true;
@@ -1662,6 +1664,14 @@ function updatePermissionItems() {
         el.classList.toggle("active", el.dataset.value === _permissionValue);
     });
 }
+
+// Restore the last mode, except yolo: skipping every prompt stays a choice made
+// in the session itself, never one that comes back on its own after a restart.
+(function () {
+    const stored = localStorage.getItem("permissionMode");
+    if (stored && stored !== "yolo" && Object.prototype.hasOwnProperty.call(PERMISSION_ICONS, stored))
+        _permissionValue = stored;
+})();
 
 updatePermissionButton();
 updatePermissionItems();
@@ -2407,6 +2417,14 @@ function sendMessage() {
     if (text === "/model") {
         textarea.value = "";
         showModelPicker();
+        return;
+    }
+
+    // #31 feedback: the CLI ignores /clear in stream-json mode, so sending it
+    // did nothing. It now starts a new chat, same as the New chat button.
+    if (text === "/clear") {
+        textarea.value = "";
+        clearChat();
         return;
     }
 
