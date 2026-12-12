@@ -1984,9 +1984,9 @@ public partial class AgentToolWindowControl : UserControl
                 onThinking: status => dispatcher.Invoke(() =>
                     Browser.CoreWebView2.PostWebMessageAsJson(
                         JsonSerializer.Serialize(new { type = "thinking-status", status }))),
-                onPermissionRequest: (tool, input, id, cwd) => dispatcher.Invoke(() =>
+                onPermissionRequest: (tool, input, id, cwd, reason) => dispatcher.Invoke(() =>
                     Browser.CoreWebView2.PostWebMessageAsJson(
-                        JsonSerializer.Serialize(new { type = "permission_request", tool, input, id, cwd }))),
+                        JsonSerializer.Serialize(new { type = "permission_request", tool, input, id, cwd, reason }))),
                 onPermissionResolved: (id, reason) => dispatcher.Invoke(() =>
                     Browser.CoreWebView2.PostWebMessageAsJson(
                         JsonSerializer.Serialize(new { type = "permission_resolved", id, reason }))),

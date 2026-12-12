@@ -2,6 +2,20 @@
 
 All notable changes to Claude Code Studio are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.11] - 2026-12-04
+
+### Added
+
+- **Auto permission mode** ([#31](https://github.com/wluisdev/ClaudeCodeStudio/issues/31)). The permission selector has a new "auto" option that starts Claude Code in its auto mode: a safety check approves low-risk actions on its own, blocks risky ones, and hands the ones it can't decide to you. Those open the usual permission modal with the reason auto mode gave, and "Allow for session" works there too. An action the safety check blocked is tagged "Blocked by auto mode" in the chat instead of looking like a failed command. If auto mode isn't available for your account, model or organization, the chat says so and Claude Code asks for approval as usual.
+
+### Changed
+
+- **The permission mode is remembered** ([#31](https://github.com/wluisdev/ClaudeCodeStudio/issues/31)). The mode picked last comes back when Visual Studio reopens, instead of resetting to "ask". The one exception is "yolo", which still has to be picked again in each new Visual Studio session, so skipping every prompt never comes back on its own.
+
+### Fixed
+
+- **`/clear` did nothing** ([#31](https://github.com/wluisdev/ClaudeCodeStudio/issues/31)). The Claude Code CLI ignores `/clear` when it runs inside the extension, so typing it had no effect. It now starts a new chat, the same as the New chat button (✎) in the top bar.
+
 ## [1.1.10] - 2026-12-03
 
 ### Fixed

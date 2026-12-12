@@ -768,6 +768,27 @@ html.light-theme .usage-modal-close:hover { background: #ddd; color: #000; }
     word-break: break-all;
 }
 
+/* #31: why auto mode handed this call to the user. */
+.perm-modal-reason {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 0 0 10px;
+    padding: 6px 10px;
+    background: rgba(230, 160, 40, 0.10);
+    border: 1px solid rgba(230, 160, 40, 0.45);
+    border-radius: 6px;
+    font-size: 12px;
+    color: #ddd;
+    white-space: pre-wrap;
+}
+
+.perm-modal-reason-icon {
+    font-size: 12px;
+    line-height: 1.4;
+    flex-shrink: 0;
+}
+
 .perm-modal-cwd-icon {
     font-size: 12px;
     line-height: 1;
@@ -944,6 +965,12 @@ html.light-theme .perm-modal-cwd {
     background: #f7f7f7;
     border-color: #ddd;
     color: #555;
+}
+
+html.light-theme .perm-modal-reason {
+    background: rgba(230, 160, 40, 0.12);
+    border-color: rgba(190, 120, 20, 0.5);
+    color: #333;
 }
 
 #history-menu {
@@ -2620,6 +2647,13 @@ html.light-theme .assistant .bubble .md-table tbody tr:nth-child(even) { backgro
 }
 .tool-chip.tool-error .tool-dot,
 .tool-chip.tool-error .tool-name { color: #d05050; }
+/* #31: refused by auto mode's safety check, not a failed command. */
+.tool-chip.tool-automode-blocked {
+    border-left-color: #d9a030;
+    background: rgba(217, 160, 48, 0.07);
+}
+.tool-chip.tool-automode-blocked .tool-dot,
+.tool-chip.tool-automode-blocked .tool-name { color: #d9a030; }
 
 /* #13: subagent live trace, nested under the Task/Agent tool_use chip that
    launched it. Level (off/simple/full) is a client-side setting — this CSS
@@ -2899,6 +2933,9 @@ html.light-theme .tool-chip .tool-summary { color: #888; }
 html.light-theme .tool-chip.tool-error { background: rgba(180, 50, 50, 0.07); border-left-color: #b03030; }
 html.light-theme .tool-chip.tool-error .tool-dot,
 html.light-theme .tool-chip.tool-error .tool-name { color: #b03030; }
+html.light-theme .tool-chip.tool-automode-blocked { background: rgba(190, 140, 30, 0.08); border-left-color: #b48a1f; }
+html.light-theme .tool-chip.tool-automode-blocked .tool-dot,
+html.light-theme .tool-chip.tool-automode-blocked .tool-name { color: #b48a1f; }
 html.light-theme .tool-chip.tool-pending { background: rgba(190, 140, 30, 0.08); border-left-color: #b48a1f; }
 html.light-theme .tool-chip.tool-pending .tool-dot,
 html.light-theme .tool-chip.tool-pending .tool-name { color: #b48a1f; }
