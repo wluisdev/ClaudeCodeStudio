@@ -2,6 +2,12 @@
 
 All notable changes to Claude Code Studio are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.12] - 2026-12-18
+
+### Fixed
+
+- **F5 in the chat panel cleared the chat instead of running the project** ([#35](https://github.com/wluisdev/ClaudeCodeStudio/issues/35)). The panel's built-in browser kept its own shortcuts, so F5 reloaded the panel, which emptied the chat view, and Visual Studio never got the key. Browser shortcuts (reload, print, developer tools) are now off in the panel, and function keys run their Visual Studio command even while the chat has focus: F5 starts debugging without pressing Esc first, and the same goes for F6, F9, F10 and the other function key bindings, including ones you customized. Ctrl+Tab also switches windows from the panel. Copy, paste, undo and the chat's own shortcuts (Ctrl+F, Ctrl+L, Ctrl+↑/↓, Ctrl+mouse wheel) work as before.
+
 ## [1.1.11] - 2026-12-04
 
 ### Added
