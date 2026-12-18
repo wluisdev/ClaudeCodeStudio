@@ -170,6 +170,37 @@ public partial class AgentToolWindowControl : UserControl
 
         await Browser.EnsureCoreWebView2Async(environment);
 
+        // #35: the browser's own shortcuts (F5 / Ctrl+R reload, Ctrl+P print,
+        // F12 DevTools...) ran inside the panel: F5 reloaded index.html, which
+        // wiped the chat view. Editing keys (copy, paste, undo) and the page's
+        // own shortcuts (Ctrl+F, Ctrl+L, Ctrl+wheel...) are unaffected.
+        Browser.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        // With the browser's shortcuts off the key reaches WPF, which is enough
+        // for Esc and Ctrl+Tab, but VS only resolves its command key bindings
+        // (F5 debug, F6/Ctrl+Shift+B build, F9 breakpoint...) for keys that go
+        // through its own message loop, and the WebView2's never do. Function
+        // keys are handed to VS's key binding table explicitly (F5 test,
+        // 2026-12-18: nothing happened without this). Only function keys: the
+        // page uses none, while Ctrl/Alt combinations are its editing keys.
+        Browser.KeyDown += (_, e) =>
+        {
+            if (e.Handled) return;
+            var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+            if (key < System.Windows.Input.Key.F1 || key > System.Windows.Input.Key.F24) return;
+            if (TryRunVsKeyBinding(key)) e.Handled = true;
+        };
+#if DEBUG
+        // Keep DevTools reachable while developing the extension.
+        Browser.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.F12)
+            {
+                e.Handled = true;
+                Browser.CoreWebView2?.OpenDevToolsWindow();
+            }
+        };
+#endif
+
         Browser.CoreWebView2.WebMessageReceived += CoreWebView2_WebMessageReceived;
 
         // target=_blank anchors (external http links in chat) raise
@@ -1285,6 +1316,44 @@ public partial class AgentToolWindowControl : UserControl
         catch (Exception ex)
         {
             OutputLog.Warn($"claude install spawn failed: {ex.Message}");
+        }
+    }
+
+    // #35: runs the VS command bound to a key pressed inside the WebView2, the
+    // way VS would for a key typed in an editor: through its key binding table
+    // (so user-customized bindings apply), from the main window's scopes.
+    // Returns false when the key has no binding, leaving it to the page.
+    private bool TryRunVsKeyBinding(System.Windows.Input.Key key)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        try
+        {
+            if (!(Package.GetGlobalService(typeof(SVsFilterKeys)) is IVsFilterKeys2 filterKeys)) return false;
+
+            var hwnd = (System.Windows.PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource)?.Handle ?? IntPtr.Zero;
+            var alt = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Alt) != 0;
+            var msg = new[]
+            {
+                new Microsoft.VisualStudio.OLE.Interop.MSG
+                {
+                    hwnd = hwnd,
+                    message = alt ? 0x0104u : 0x0100u, // WM_SYSKEYDOWN / WM_KEYDOWN
+                    wParam = (IntPtr)System.Windows.Input.KeyInterop.VirtualKeyFromKey(key),
+                    lParam = (IntPtr)1, // repeat count 1
+                }
+            };
+
+            var hr = filterKeys.TranslateAcceleratorEx(
+                msg,
+                (uint)__VSTRANSACCELEXFLAGS.VSTAEXF_UseGlobalKBScope,
+                0, Array.Empty<Guid>(),
+                out _, out _, out var translated, out _);
+            return hr == Microsoft.VisualStudio.VSConstants.S_OK && translated != 0;
+        }
+        catch (Exception ex)
+        {
+            OutputLog.Warn($"VS key binding for {key} failed: {ex.Message}");
+            return false;
         }
     }
 
