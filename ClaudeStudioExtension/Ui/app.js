@@ -2315,9 +2315,11 @@ textarea.addEventListener("keydown", (e) => {
 
 // ── /model picker ─────────────────────────────────────────────
 const modelList = [
+    { id: "claude-sonnet-5-6",         label: "Sonnet 5.6" },
     { id: "claude-sonnet-5-5",         label: "Sonnet 5.5" },
     { id: "claude-sonnet-5",           label: "Sonnet 5" },
     { id: "claude-sonnet-4-6",         label: "Sonnet 4.6" },
+    { id: "claude-opus-5-6",           label: "Opus 5.6" },
     { id: "claude-opus-5-5",           label: "Opus 5.5" },
     { id: "claude-opus-5",             label: "Opus 5" },
     { id: "claude-opus-4-8",           label: "Opus 4.8" },

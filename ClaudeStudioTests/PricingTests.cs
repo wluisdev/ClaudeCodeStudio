@@ -109,6 +109,29 @@ public class PricingTests
         Assert.Equal(0.10m, Pricing.Calculate("claude-sonnet-5-5", 0, 0, 1_000_000, 0, 0));
     }
 
+    // ---- 1.1.13: Opus 5.6 / Sonnet 5.6 ----
+    // Without their own entries both fell to the shorter "claude-opus-5" /
+    // "claude-sonnet-5" prefix and were billed as Opus 5 ($5) / Sonnet 5 ($3).
+
+    [Theory]
+    [InlineData("claude-opus-5-6", 4, 20, 0.20)]
+    [InlineData("claude-sonnet-5-6", 2, 10, 0.10)]
+    public void Calculate_56_models_use_their_own_rates(string model, double input, double output, double cacheRead)
+    {
+        Assert.Equal((decimal)input, Pricing.Calculate(model, 1_000_000, 0, 0, 0, 0));
+        Assert.Equal((decimal)output, Pricing.Calculate(model, 0, 1_000_000, 0, 0, 0));
+        Assert.Equal((decimal)cacheRead, Pricing.Calculate(model, 0, 0, 1_000_000, 0, 0));
+    }
+
+    [Fact]
+    public void Calculate_56_models_are_not_billed_as_their_shorter_prefix()
+    {
+        Assert.NotEqual(Pricing.Calculate("claude-opus-5", 1_000_000, 0, 0, 0, 0),
+                        Pricing.Calculate("claude-opus-5-6", 1_000_000, 0, 0, 0, 0));
+        Assert.NotEqual(Pricing.Calculate("claude-sonnet-5", 1_000_000, 0, 0, 0, 0),
+                        Pricing.Calculate("claude-sonnet-5-6", 1_000_000, 0, 0, 0, 0));
+    }
+
     [Fact]
     public void Calculate_sonnet5_dated_suffix_still_resolves_to_sonnet5()
     {
