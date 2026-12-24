@@ -2,6 +2,12 @@
 
 All notable changes to Claude Code Studio are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.13] - 2026-12-24
+
+### Added
+
+- **Claude Opus 5.6 and Claude Sonnet 5.6.** Both models are in the model picker, the `/model` list and the fallback model setting. The Usage window prices them at their own rates (Opus 5.6 at $4 / $20 per million input / output tokens, Sonnet 5.6 at $2 / $10) instead of the older Opus 5 and Sonnet 5 rates their names would otherwise have matched.
+
 ## [1.1.12] - 2026-12-18
 
 ### Fixed
